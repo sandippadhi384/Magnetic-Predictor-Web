@@ -155,7 +155,7 @@ st.warning("""
 
 - **Composition-based predictions:** The models do not explicitly account for crystal structure, atomic arrangements, defects, or processing conditions.
 
-- **Model applicability:** Predictions for compositions outside the training domain should be interpreted with caution.
+- **Model applicability:** The framework is designed to predict magnetic properties across chemically diverse materials, including previously unseen compositions. However, prediction accuracy may vary depending on the chemical composition, material family, and underlying magnetic interactions.
 
 - **Experimental validation:** The predictions are intended to support materials screening and scientific investigation and should not be considered a substitute for experimental measurements or detailed theoretical calculations.
 """)
