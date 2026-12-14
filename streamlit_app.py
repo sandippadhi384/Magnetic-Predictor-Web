@@ -86,23 +86,42 @@ def get_predictor():
 
 
 st.set_page_config(page_title="Magnetic Property Predictor", page_icon="🧲")
-st.title("Magnetic Property Prediction")
-st.write("Composition-based prediction of magnetic ordering, Curie temperature and Néel temperature using pretrained Extra Trees models.")
-st.caption("Research demonstration • Global models • No retraining required")
+st.title("Magnetic Property Prediction from Chemical Composition")
+st.write(
+    "Enter the chemical formula of a material to predict its magnetic ordering "
+    "and transition temperature. If the magnetic ordering is already known, "
+    "select ferromagnetic (FM) or antiferromagnetic (AFM) to directly predict "
+    "the Curie or Néel temperature, respectively. If it is unknown, the "
+    "classifier first predicts FM or AFM, and the corresponding regression "
+    "model then predicts the transition temperature."
+)
+st.caption("Composition-based predictions using pretrained global Extra Trees models. No model retraining is required.")
+
+modes = {
+    "No, I do not know (predict FM or AFM first)": "auto",
+    "Yes, ferromagnetic (FM) — predict Curie temperature": "FM",
+    "Yes, antiferromagnetic (AFM) — predict Néel temperature": "AFM",
+}
+
 with st.form("prediction"):
-    formula = st.text_input("Chemical formula", value="Fe0.8Cu0.2Cr2S4", max_chars=500)
-    mode_label = st.radio("Magnetic ordering", ["Unknown (predict automatically)", "FM (known)", "AFM (known)"])
+    formula = st.text_input(
+        "Chemical formula", value="Fe0.8Cu0.2Cr2S4", max_chars=500,
+        help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
+    )
+    st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
+    mode_label = st.radio("Do you know the magnetic ordering?", list(modes))
     submitted = st.form_submit_button("Predict magnetic properties")
 
 if submitted:
-    modes = {"Unknown (predict automatically)": "auto", "FM (known)": "FM", "AFM (known)": "AFM"}
     try:
-        with st.spinner("Loading the required model(s) and predicting magnetic properties..."):
+        with st.spinner("Checking the formula and calculating the prediction..."):
             label, ordering, temperature = get_predictor().predict(formula, modes[mode_label])
-        st.subheader("Prediction")
-        st.write(f"Magnetic ordering: **{label}**" + (" (predicted)" if ordering else " (user supplied)"))
+        st.subheader("Prediction results")
+        st.write(f"**Chemical formula:** {formula}")
+        name = {"FM": "Ferromagnetic (FM)", "AFM": "Antiferromagnetic (AFM)"}[label]
+        st.write(f"**Magnetic ordering:** {name}" + (" (predicted)" if ordering else " (user supplied)"))
         if ordering:
-            st.write(f"Classifier probability for {label}: {ordering['confidence']:.1%}")
+            st.write(f"**Classifier probability for {label}:** {ordering['confidence']:.1%}")
         st.metric(temperature["kind"], f"{temperature['value_K']:.1f} K")
         notices = (ordering.get("warnings", []) if ordering else []) + temperature.get("warnings", [])
         for notice in dict.fromkeys(notices):
@@ -112,5 +131,17 @@ if submitted:
     except Exception as exc:
         st.error(f"Prediction unavailable: {exc}")
 
-st.info("The classifier distinguishes FM from AFM within its training scope; it does not establish whether an arbitrary composition is magnetic. Predictions are composition-based and do not explicitly include crystal structure or processing history.")
-st.markdown("[Research codes and trained models](https://github.com/sandippadhi384/Magnetic-Property-Prediction-ML) · [Zenodo archive](https://doi.org/10.5281/zenodo.25099314)")
+with st.expander("About the machine-learning models"):
+    st.markdown("""
+| Magnetic property | Pretrained global model | Selected descriptors |
+|---|---|---:|
+| FM–AFM magnetic ordering | Extra Trees classifier | 78 |
+| Curie temperature (T꜀) | Extra Trees regressor | 88 |
+| Néel temperature (Tₙ) | Extra Trees regressor | 106 |
+
+The models use composition-based descriptors selected through model-based statistical feature selection (MBSFS). The corresponding fitted preprocessing is applied automatically before prediction. This interface uses the three global models, not the cluster-specific models.
+""")
+
+st.subheader("Scope and limitations")
+st.info("The classifier distinguishes FM from AFM within its training scope; it does not establish whether an arbitrary composition is magnetic. The temperature predictions are conditional on the selected or predicted magnetic ordering. Predictions are composition-based and do not explicitly include crystal structure or processing history. Results should be treated with caution for compositions outside the training domain.")
+st.markdown("**Research resources:** [GitHub — codes, datasets and trained models](https://github.com/sandippadhi384/Magnetic-Property-Prediction-ML) · [Zenodo archive](https://doi.org/10.5281/zenodo.25099314)")
