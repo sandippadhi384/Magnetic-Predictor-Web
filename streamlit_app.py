@@ -95,7 +95,7 @@ st.write(
     "classifier first predicts FM or AFM, and the corresponding regression "
     "model then predicts the transition temperature."
 )
-st.caption("Composition-based predictions using pretrained global Extra Trees models. No model retraining is required.")
+st.caption("Composition-based predictions using pretrained global Extra Trees models.")
 
 modes = {
     "No, I do not know (predict FM or AFM first)": "auto",
