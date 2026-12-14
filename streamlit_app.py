@@ -142,6 +142,21 @@ with st.expander("About the machine-learning models"):
 The models use composition-based descriptors selected through model-based statistical feature selection (MBSFS). The corresponding fitted preprocessing is applied automatically before prediction. This interface uses the three global models, not the cluster-specific models.
 """)
 
-st.subheader("Scope and limitations")
-st.info("The classifier distinguishes FM from AFM within its training scope; it does not establish whether an arbitrary composition is magnetic. The temperature predictions are conditional on the selected or predicted magnetic ordering. Predictions are composition-based and do not explicitly include crystal structure or processing history. Results should be treated with caution for compositions outside the training domain.")
+st.subheader("Important Notes and Limitations")
+
+st.warning("""
+- **Scientific knowledge:** Users should have a basic understanding of magnetic materials and magnetic ordering to appropriately interpret the predicted results.
+
+- **Applicability to magnetic materials:** The models are trained on magnetic materials. Predictions for non-magnetic materials may be physically meaningless and should not be used.
+
+- **Magnetic ordering:** The classifier distinguishes between ferromagnetic (FM) and antiferromagnetic (AFM) ordering. It does not identify non-magnetic materials or other types of magnetic ordering.
+
+- **Transition temperature:** The predicted Curie or Néel temperature depends on the selected or predicted magnetic ordering. Incorrect classification may lead to inappropriate transition-temperature predictions.
+
+- **Composition-based predictions:** The models do not explicitly account for crystal structure, atomic arrangements, defects, or processing conditions.
+
+- **Model applicability:** Predictions for compositions outside the training domain should be interpreted with caution.
+
+- **Experimental validation:** The predictions are intended to support materials screening and scientific investigation and should not be considered a substitute for experimental measurements or detailed theoretical calculations.
+""")
 st.markdown("**Research resources:** [GitHub — codes, datasets and trained models](https://github.com/sandippadhi384/Magnetic-Property-Prediction-ML) · [Zenodo archive](https://doi.org/10.5281/zenodo.25099314)")
