@@ -1,0 +1,7 @@
+streamlit==1.54.0
+scikit-learn==1.6.1
+numpy==2.4.6
+pandas==2.3.3
+joblib==1.6.0
+pymatgen==2026.10.24
+matminer==0.10.1
