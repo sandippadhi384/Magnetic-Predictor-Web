@@ -105,7 +105,7 @@ modes = {
 
 with st.form("prediction"):
     formula = st.text_input(
-        "Chemical formula", value="Fe0.8Cu0.2Cr2S4", max_chars=500,
+        "Chemical formula", value="La0.7Sr0.3MnO3", max_chars=500,
         help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
     )
     st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
