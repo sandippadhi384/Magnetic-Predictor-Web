@@ -2,14 +2,14 @@ from pathlib import Path
 import gc
 import hashlib
 import json
+import logging
+import time
 import os
 from threading import RLock
 from urllib.request import Request, urlopen
 
 import streamlit as st
 from app import config
-from app.formula import validate_formula, FormulaError
-from app.models import LoadedModel, ModelRegistry
 
 BASE_DIR = Path(__file__).resolve().parent
 RELEASE = "https://github.com/sandippadhi384/Magnetic-Property-Prediction-ML/releases"
@@ -45,39 +45,87 @@ def model_file(key):
     return path
 
 
+# The cached predictor contains only a lock, never a trained model.
+logger = logging.getLogger("magnetic_predictor")
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(handler)
+    logger.propagate = False
+
+
+def log_memory(stage):
+    # Linux RSS is the memory currently resident in this Python process.
+    rss = "unavailable"
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                rss = f"{int(line.split()[1]) / 1024:.1f} MiB"
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    logger.info("%s | process RSS: %s", stage, rss)
+
+
+class InvalidFormula(ValueError):
+    pass
+
+
 class Predictor:
-    # One loaded model at a time to reduce memory use on Community Cloud.
-    # The original feature extraction, fitted preprocessing and prediction methods are unchanged.
     def __init__(self):
-        self.registry = ModelRegistry()
         self.lock = RLock()
 
-    def load(self, key):
-        if self.registry.ready(key):
-            return
-        self.registry.models.clear()
-        gc.collect()
-        model = LoadedModel(key, model_file(key)).load()
-        if not model.ready:
-            raise RuntimeError(model.problem or "Model loading failed.")
-        if model.version_warning:
-            raise RuntimeError(model.version_warning)
-        self.registry.models[key] = model
-
-    def predict(self, formula, mode):
+    def predict(self, formula, key):
+        if key not in ("curie", "neel", "classifier"):
+            raise ValueError("Unknown prediction task.")
         with self.lock:
-            parsed = validate_formula(formula)
-            parsed = validate_formula(parsed.cleaned)
-            ordering = None
-            if mode == "auto":
-                self.load("classifier")
-                ordering = self.registry.classify(parsed)
-                label = ordering["label"]
-            else:
-                label = mode
-            self.load("curie" if label == "FM" else "neel")
-            temperature = self.registry.temperature(parsed, label)
-            return label, ordering, temperature
+            started = time.monotonic()
+            registry = None
+            model = None
+            log_memory(f"Starting {key} prediction")
+            try:
+                # Defer scientific imports until a prediction is requested.
+                from app.formula import validate_formula, FormulaError
+                try:
+                    parsed = validate_formula(formula)
+                    parsed = validate_formula(parsed.cleaned)
+                except FormulaError as exc:
+                    raise InvalidFormula(exc.reason) from None
+
+                from app.models import LoadedModel, ModelRegistry
+                registry = ModelRegistry()
+                path = model_file(key)
+                log_memory(f"Before loading {key}")
+                model = LoadedModel(key, path).load()
+                if not model.ready:
+                    raise RuntimeError(model.problem or "Model loading failed.")
+                if model.version_warning:
+                    raise RuntimeError(model.version_warning)
+                registry.models[key] = model
+                log_memory(f"After loading {key}")
+
+                if key == "classifier":
+                    result = registry.classify(parsed)
+                else:
+                    result = registry.temperature(parsed, "FM" if key == "curie" else "AFM")
+                log_memory(f"After {key} prediction")
+                return result
+            except InvalidFormula:
+                logger.info("Invalid chemical formula; no prediction made.")
+                raise
+            except Exception:
+                logger.exception("%s prediction failed", key)
+                raise
+            finally:
+                if registry is not None:
+                    registry.models.clear()
+                if model is not None:
+                    model.bundle = None
+                model = None
+                registry = None
+                gc.collect()
+                log_memory(f"Released {key} model references ({time.monotonic() - started:.1f} s)")
 
 
 @st.cache_resource
@@ -86,48 +134,56 @@ def get_predictor():
 
 
 st.set_page_config(page_title="Magnetic Property Predictor", page_icon="🧲")
+log_memory("Rendering application")
 st.title("Magnetic Property Prediction from Chemical Composition")
 st.write(
-    "Enter the chemical formula of a material to predict its magnetic ordering "
-    "and transition temperature. If the magnetic ordering is already known, "
-    "select ferromagnetic (FM) or antiferromagnetic (AFM) to directly predict "
-    "the Curie or Néel temperature, respectively. If it is unknown, the "
-    "classifier first predicts FM or AFM, and the corresponding regression "
-    "model then predicts the transition temperature."
+    "Enter the chemical formula of a material and select the required prediction. "
+    "For a known ferromagnetic (FM) material, select Curie temperature. "
+    "For a known antiferromagnetic (AFM) material, select Néel temperature. "
+    "If the magnetic ordering is unknown, first select magnetic ordering (FM–AFM), "
+    "then choose the corresponding temperature prediction."
 )
-st.caption("Composition-based predictions using pretrained global Extra Trees models.")
+st.caption("Composition-based predictions using pretrained global Extra Trees models. No model retraining is required.")
 
-modes = {
-    "No, I do not know (predict FM or AFM first)": "auto",
-    "Yes, ferromagnetic (FM) — predict Curie temperature": "FM",
-    "Yes, antiferromagnetic (AFM) — predict Néel temperature": "AFM",
-}
-
-with st.form("prediction"):
+with st.form("prediction", enter_to_submit=False):
     formula = st.text_input(
-        "Chemical formula", value="La0.7Sr0.3MnO3", max_chars=500,
+        "Chemical formula", value="Fe0.8Cu0.2Cr2S4", max_chars=500,
         help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
     )
     st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
-    mode_label = st.radio("Do you know the magnetic ordering?", list(modes))
-    submitted = st.form_submit_button("Predict magnetic properties")
+    st.markdown("**Select the required prediction:**")
+    curie = st.form_submit_button("1. Predict Curie temperature (T꜀)", use_container_width=True)
+    st.caption("For ferromagnetic (FM) materials.")
+    neel = st.form_submit_button("2. Predict Néel temperature (Tₙ)", use_container_width=True)
+    st.caption("For antiferromagnetic (AFM) materials.")
+    classifier = st.form_submit_button("3. Predict magnetic ordering (FM–AFM)", use_container_width=True)
+    st.caption("For materials with unknown FM–AFM ordering. This option predicts ordering only.")
 
-if submitted:
+key = "curie" if curie else "neel" if neel else "classifier" if classifier else None
+
+if key is not None:
     try:
-        with st.spinner("Checking the formula and calculating the prediction..."):
-            label, ordering, temperature = get_predictor().predict(formula, modes[mode_label])
+        with st.spinner("Checking the formula, loading the required model and calculating the prediction..."):
+            result = get_predictor().predict(formula, key)
         st.subheader("Prediction results")
         st.write(f"**Chemical formula:** {formula}")
-        name = {"FM": "Ferromagnetic (FM)", "AFM": "Antiferromagnetic (AFM)"}[label]
-        st.write(f"**Magnetic ordering:** {name}" + (" (predicted)" if ordering else " (user supplied)"))
-        if ordering:
-            st.write(f"**Classifier probability for {label}:** {ordering['confidence']:.1%}")
-        st.metric(temperature["kind"], f"{temperature['value_K']:.1f} K")
-        notices = (ordering.get("warnings", []) if ordering else []) + temperature.get("warnings", [])
-        for notice in dict.fromkeys(notices):
-            st.warning(notice)
-    except FormulaError as exc:
-        st.error(f"Invalid chemical formula: {exc.reason}")
+        if key == "classifier":
+            label = result["label"]
+            name = {"FM": "Ferromagnetic (FM)", "AFM": "Antiferromagnetic (AFM)"}[label]
+            st.write(f"**Predicted magnetic ordering:** {name}")
+            st.write(f"**Classifier probability for {label}:** {result['confidence']:.1%}")
+            for notice in dict.fromkeys(result.get("warnings", [])):
+                st.warning(notice)
+            next_task = "Curie temperature (button 1)" if label == "FM" else "Néel temperature (button 2)"
+            st.info(f"If the predicted ordering is appropriate, select {next_task} for this formula. No temperature model has been loaded.")
+        else:
+            name = "Ferromagnetic (FM)" if key == "curie" else "Antiferromagnetic (AFM)"
+            st.write(f"**Assumed magnetic ordering:** {name} (user selected)")
+            st.metric(result["kind"], f"{result['value_K']:.1f} K")
+            for notice in dict.fromkeys(result.get("warnings", [])):
+                st.warning(notice)
+    except InvalidFormula as exc:
+        st.error(f"Invalid chemical formula: {exc}")
     except Exception as exc:
         st.error(f"Prediction unavailable: {exc}")
 
@@ -143,7 +199,6 @@ The models use composition-based descriptors selected through model-based statis
 """)
 
 st.subheader("Important Notes and Limitations")
-
 st.warning("""
 - **Scientific knowledge:** Users should have a basic understanding of magnetic materials and magnetic ordering to appropriately interpret the predicted results.
 
