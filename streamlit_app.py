@@ -338,19 +338,33 @@ st.markdown('''<div class="mp-hero">
 st.write('Enter the chemical formula of a material and select the required prediction. For known magnetic ordering, select Curie or Néel temperature. If the ordering is unknown, the third option predicts FM or AFM first and then automatically predicts the corresponding transition temperature.')
 
 with st.form("prediction", enter_to_submit=False):
-    st.markdown('<div class="mp-form-heading">Material input &amp; prediction</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="mp-form-heading">Material input &amp; prediction</div>',
+        unsafe_allow_html=True
+    )
+
     formula = st.text_input(
-        "Chemical formula", value="La0.7Sr0.3MnO3", max_chars=500,
+        "Chemical formula",
+        value="La0.7Sr0.3MnO3",
+        max_chars=500,
         help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
     )
+
     st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
     st.markdown("**Select the required prediction:**")
+
+    st.markdown("**Curie temperature (T<sub>C</sub>)**", unsafe_allow_html=True)
     st.caption("For ferromagnetic (FM) materials.")
-    curie = st.form_submit_button("1. Predict Curie temperature (Tc)", use_container_width=True)
+    curie = st.form_submit_button("Predict Curie temperature", use_container_width=True)
+
+    st.markdown("**Néel temperature (T<sub>N</sub>)**", unsafe_allow_html=True)
     st.caption("For antiferromagnetic (AFM) materials.")
-    neel = st.form_submit_button("2. Predict Néel temperature (TN)", use_container_width=True)
+    neel = st.form_submit_button("Predict Néel temperature", use_container_width=True)
+
+    st.markdown("**Magnetic ordering and transition temperature**")
     st.caption("For materials with unknown magnetic ordering. Predicts FM or AFM first, then automatically predicts the corresponding Curie or Néel temperature.")
-    classifier = st.form_submit_button("3. Predict magnetic ordering (FM–AFM) and transition temperature", use_container_width=True)
+    classifier = st.form_submit_button("Predict magnetic ordering and transition temperature", use_container_width=True)
+
 
 key = "curie" if curie else "neel" if neel else "classifier" if classifier else None
 
@@ -378,8 +392,8 @@ with st.expander("About the machine-learning models"):
 | Magnetic property | Pretrained global model | Selected descriptors |
 |---|---|---:|
 | FM–AFM magnetic ordering | Extra Trees classifier | 78 |
-| Curie temperature (Tc) | Extra Trees regressor | 88 |
-| Néel temperature (TN) | Extra Trees regressor | 106 |
+| Curie temperature ($T_C$) | Extra Trees regressor | 88 |
+| Néel temperature ($T_N$) | Extra Trees regressor | 106 |
 
 The models use composition-based descriptors selected through model-based statistical feature selection (MBSFS). The corresponding fitted preprocessing is applied automatically before prediction. This interface uses the three global models, not the cluster-specific models.
 """)
