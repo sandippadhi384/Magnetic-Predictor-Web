@@ -264,7 +264,7 @@ st.markdown(r'''<style>
     border-radius: 10px;
     font-size: 1.04rem;
 }
-[data-testid="stFormSubmitButton"] button {
+[class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button {
     position: relative;
     background: linear-gradient(110deg, #183c67, #205a82);
     color: #ffffff !important;
@@ -278,13 +278,13 @@ st.markdown(r'''<style>
     text-align: left;
     justify-content: flex-start;
 }
-[data-testid="stFormSubmitButton"] button p {
+[class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button p {
     color: inherit !important;
     font-weight: 650;
     font-size: .98rem;
     margin: 0;
 }
-[data-testid="stFormSubmitButton"] button::after {
+[class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button::after {
     content: "\2192";
     position: absolute;
     right: 1.05rem;
@@ -293,24 +293,43 @@ st.markdown(r'''<style>
     font-size: 1.15rem;
     transition: transform .18s ease;
 }
-[data-testid="stFormSubmitButton"] button:not(:disabled):hover {
+[class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button:not(:disabled):hover {
     background: linear-gradient(110deg, #125772, #087d83);
     border-color: #22b0ae;
     color: #ffffff !important;
     transform: translateY(-2px);
     box-shadow: 0 7px 16px rgba(13, 114, 122, .24);
 }
-[data-testid="stFormSubmitButton"] button:not(:disabled):hover::after {
+[class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button:not(:disabled):hover::after {
     transform: translate(3px, -50%);
 }
-[data-testid="stFormSubmitButton"] button:focus-visible {
+[class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button:focus-visible {
     outline: 3px solid #24b8c1;
     outline-offset: 3px;
 }
-[data-testid="stFormSubmitButton"] button:not(:disabled):active {
+[class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button:not(:disabled):active {
     transform: translateY(0);
 }
-[data-testid="stFormSubmitButton"] button:disabled { opacity: .58; }
+[class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button:disabled { opacity: .58; }
+/* Inline result card and compact dismiss button. */
+.st-key-mp_result_card {
+    border-color: rgba(23, 107, 117, .40) !important;
+    border-radius: 13px !important;
+}
+.st-key-mp_result_card [data-testid="stFormSubmitButton"] button {
+    min-height: 32px;
+    min-width: 32px;
+    padding: .15rem .55rem;
+    font-size: 1.25rem;
+    border-radius: 8px;
+    box-shadow: none;
+    transition: background-color .15s ease, color .15s ease;
+}
+.st-key-mp_result_card [data-testid="stFormSubmitButton"] button:hover {
+    background-color: rgba(23, 107, 117, .12);
+    color: #17808b;
+}
+
 [data-testid="stMetric"] {
     border: 1px solid rgba(100, 130, 155, .3);
     border-radius: 14px;
@@ -324,9 +343,9 @@ st.markdown(r'''<style>
     [data-testid="stForm"] { padding: 1rem !important; }
 }
 @media (prefers-reduced-motion: reduce) {
-    [data-testid="stFormSubmitButton"] button,
-    [data-testid="stFormSubmitButton"] button::after { transition: none !important; }
-    [data-testid="stFormSubmitButton"] button:not(:disabled):hover { transform: none; }
+    [class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button,
+    [class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button::after { transition: none !important; }
+    [class*="st-key-mp_run_"] [data-testid="stFormSubmitButton"] button:not(:disabled):hover { transform: none; }
 }
 </style>''', unsafe_allow_html=True)
 
@@ -337,60 +356,105 @@ st.markdown('''<div class="mp-hero">
 </div>''', unsafe_allow_html=True)
 st.write('Enter the chemical formula of a material and select the required prediction. For known magnetic ordering, select Curie or Néel temperature. If the ordering is unknown, the third option predicts FM or AFM first and then automatically predicts the corresponding transition temperature.')
 
+def clear_inline_result():
+    # Only the small result dictionary is removed; no model is loaded here.
+    st.session_state.pop("mp_inline_result", None)
+
+
+def calculate_inline_result(formula, key):
+    with st.spinner("Checking the formula and calculating the prediction. Please wait...", show_time=True):
+        try:
+            label, ordering, temperature = get_predictor().predict(formula, key)
+            result = {"label": label, "ordering": ordering, "temperature": temperature}
+        except InvalidFormula as exc:
+            result = {"error": f"Invalid chemical formula: {exc}"}
+        except Exception as exc:
+            result = {"error": f"Prediction unavailable: {exc}"}
+    return {"key": key, "formula": formula, **result}
+
+
+def render_inline_result(result):
+    with st.container(border=True, key="mp_result_card"):
+        heading, close = st.columns([8, 1], vertical_alignment="center")
+        with heading:
+            st.markdown("**Prediction results**")
+        with close:
+            st.form_submit_button(
+                "×", key="mp_dismiss_result", help="Dismiss prediction result",
+                on_click=clear_inline_result, use_container_width=True
+            )
+        if "error" in result:
+            st.error(result["error"])
+            return
+        formula = result["formula"]
+        label = result["label"]
+        ordering = result["ordering"]
+        temperature = result["temperature"]
+        st.write(f"**Chemical formula:** {formula}")
+        name = {"FM": "Ferromagnetic (FM)", "AFM": "Antiferromagnetic (AFM)"}[label]
+        st.write(f"**Magnetic ordering:** {name}" + (" (predicted)" if ordering else " (user supplied)"))
+        if ordering:
+            st.write(f"**Classifier probability for {label}:** {ordering['confidence']:.1%}")
+        metric_label = "Predicted Curie temperature" if label == "FM" else "Predicted Néel temperature"
+        symbol = "C" if label == "FM" else "N"
+        st.markdown(f"**{metric_label} (T<sub>{symbol}</sub>)**", unsafe_allow_html=True)
+        st.metric(metric_label, f"{temperature['value_K']:.1f} K", label_visibility="collapsed")
+        notices = (ordering.get("warnings", []) if ordering else []) + temperature.get("warnings", [])
+        for notice in dict.fromkeys(notices):
+            st.warning(notice)
+
+
 with st.form("prediction", enter_to_submit=False):
     st.markdown(
         '<div class="mp-form-heading">Material input &amp; prediction</div>',
         unsafe_allow_html=True
     )
-
     formula = st.text_input(
         "Chemical formula",
         value="La0.7Sr0.3MnO3",
         max_chars=500,
         help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
     )
-
     st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
     st.markdown("**Select the required prediction:**")
 
     st.markdown("**Curie temperature (T<sub>C</sub>)**", unsafe_allow_html=True)
     st.caption("For ferromagnetic (FM) materials.")
-    curie = st.form_submit_button("Predict Curie temperature", use_container_width=True)
+    with st.container(key="mp_run_curie"):
+        curie = st.form_submit_button("Predict Curie temperature", key="mp_curie", use_container_width=True)
+    curie_slot = st.container()
 
     st.markdown("**Néel temperature (T<sub>N</sub>)**", unsafe_allow_html=True)
     st.caption("For antiferromagnetic (AFM) materials.")
-    neel = st.form_submit_button("Predict Néel temperature", use_container_width=True)
+    with st.container(key="mp_run_neel"):
+        neel = st.form_submit_button("Predict Néel temperature", key="mp_neel", use_container_width=True)
+    neel_slot = st.container()
 
     st.markdown("**Magnetic ordering and transition temperature**")
     st.caption("For materials with unknown magnetic ordering. Predicts FM or AFM first, then automatically predicts the corresponding Curie or Néel temperature.")
-    classifier = st.form_submit_button("Predict magnetic ordering and transition temperature", use_container_width=True)
+    with st.container(key="mp_run_classifier"):
+        classifier = st.form_submit_button("Predict magnetic ordering and transition temperature", key="mp_classifier", use_container_width=True)
+    classifier_slot = st.container()
 
+    slots = {"curie": curie_slot, "neel": neel_slot, "classifier": classifier_slot}
+    key = "curie" if curie else "neel" if neel else "classifier" if classifier else None
 
-key = "curie" if curie else "neel" if neel else "classifier" if classifier else None
-
-@st.dialog("Prediction results", width="large")
-def show_prediction(formula, key):
-    try:
-        with st.spinner("Checking the formula and calculating the prediction. Please wait..."):
-            label, ordering, temperature = get_predictor().predict(formula, key)
-        st.write(f"**Chemical formula:** {formula}")
-        name = {"FM": "Ferromagnetic (FM)", "AFM": "Antiferromagnetic (AFM)"}[label]
-        st.write(f"**Magnetic ordering:** {name}" + (" (predicted)" if ordering else " (user supplied)"))
-        if ordering:
-            st.write(f"**Classifier probability for {label}:** {ordering['confidence']:.1%}")
-        st.metric(temperature["kind"], f"{temperature['value_K']:.1f} K")
-        notices = (ordering.get("warnings", []) if ordering else []) + temperature.get("warnings", [])
-        for notice in dict.fromkeys(notices):
-            st.warning(notice)
-    except InvalidFormula as exc:
-        st.error(f"Invalid chemical formula: {exc}")
-    except Exception as exc:
-        st.error(f"Prediction unavailable: {exc}")
-    st.caption("Close this window using the × in the upper-right corner to make another prediction.")
-
-
-if key is not None:
-    show_prediction(formula, key)
+    # A new prediction replaces the previous result. A dismiss click or other
+    # rerun does not execute the prediction backend.
+    if key is not None:
+        clear_inline_result()
+        with slots[key]:
+            result = calculate_inline_result(formula, key)
+            st.session_state["mp_inline_result"] = result
+            render_inline_result(result)
+    else:
+        result = st.session_state.get("mp_inline_result")
+        if result is not None:
+            if result["formula"] != formula:
+                clear_inline_result()
+            else:
+                with slots[result["key"]]:
+                    render_inline_result(result)
 
 with st.expander("About the machine-learning models"):
     st.markdown("""
