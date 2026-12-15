@@ -469,7 +469,7 @@ with st.expander("About the machine-learning models"):
 | Curie temperature ($T_C$) | Extra Trees regressor | 88 |
 | Néel temperature ($T_N$) | Extra Trees regressor | 106 |
 
-The models use composition-based descriptors selected through model-based statistical feature selection (MBSFS). The corresponding fitted preprocessing is applied automatically before prediction. This interface uses the three global models, not the cluster-specific models.
+The models use composition-based descriptors selected through model-based statistical feature selection (MBSFS). The corresponding fitted preprocessing is applied automatically before prediction. This interface uses the three global models.
 """)
 
 st.subheader("Important Notes and Limitations")
