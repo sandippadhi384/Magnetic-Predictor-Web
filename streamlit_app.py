@@ -76,16 +76,46 @@ class Predictor:
     def __init__(self):
         self.lock = RLock()
 
+    def _predict_model(self, parsed, key):
+        # Called under the shared lock. Never retain a model between tasks.
+        from app.models import LoadedModel, ModelRegistry
+        started = time.monotonic()
+        registry = None
+        model = None
+        try:
+            registry = ModelRegistry()
+            path = model_file(key)
+            log_memory(f"Before loading {key}")
+            model = LoadedModel(key, path).load()
+            if not model.ready:
+                raise RuntimeError(model.problem or "Model loading failed.")
+            if model.version_warning:
+                raise RuntimeError(model.version_warning)
+            registry.models[key] = model
+            log_memory(f"After loading {key}")
+            if key == "classifier":
+                result = registry.classify(parsed)
+            else:
+                result = registry.temperature(parsed, "FM" if key == "curie" else "AFM")
+            log_memory(f"After {key} prediction")
+            return result
+        finally:
+            if registry is not None:
+                registry.models.clear()
+            if model is not None:
+                model.bundle = None
+            model = None
+            registry = None
+            gc.collect()
+            log_memory(f"Released {key} model references ({time.monotonic() - started:.1f} s)")
+
     def predict(self, formula, key):
         if key not in ("curie", "neel", "classifier"):
             raise ValueError("Unknown prediction task.")
+        # Hold the lock for the entire request, including both automatic stages.
         with self.lock:
-            started = time.monotonic()
-            registry = None
-            model = None
-            log_memory(f"Starting {key} prediction")
+            log_memory(f"Starting {key} request")
             try:
-                # Defer scientific imports until a prediction is requested.
                 from app.formula import validate_formula, FormulaError
                 try:
                     parsed = validate_formula(formula)
@@ -93,39 +123,27 @@ class Predictor:
                 except FormulaError as exc:
                     raise InvalidFormula(exc.reason) from None
 
-                from app.models import LoadedModel, ModelRegistry
-                registry = ModelRegistry()
-                path = model_file(key)
-                log_memory(f"Before loading {key}")
-                model = LoadedModel(key, path).load()
-                if not model.ready:
-                    raise RuntimeError(model.problem or "Model loading failed.")
-                if model.version_warning:
-                    raise RuntimeError(model.version_warning)
-                registry.models[key] = model
-                log_memory(f"After loading {key}")
-
+                ordering = None
                 if key == "classifier":
-                    result = registry.classify(parsed)
+                    ordering = self._predict_model(parsed, "classifier")
+                    # The classifier has already been released by the finally block.
+                    label = ordering["label"]
+                    temperature_key = {"FM": "curie", "AFM": "neel"}[label]
                 else:
-                    result = registry.temperature(parsed, "FM" if key == "curie" else "AFM")
-                log_memory(f"After {key} prediction")
-                return result
+                    temperature_key = key
+                    label = "FM" if key == "curie" else "AFM"
+
+                temperature = self._predict_model(parsed, temperature_key)
+                return label, ordering, temperature
             except InvalidFormula:
                 logger.info("Invalid chemical formula; no prediction made.")
                 raise
             except Exception:
-                logger.exception("%s prediction failed", key)
+                logger.exception("%s request failed", key)
                 raise
             finally:
-                if registry is not None:
-                    registry.models.clear()
-                if model is not None:
-                    model.bundle = None
-                model = None
-                registry = None
                 gc.collect()
-                log_memory(f"Released {key} model references ({time.monotonic() - started:.1f} s)")
+                log_memory(f"Finished {key} request")
 
 
 @st.cache_resource
@@ -140,8 +158,9 @@ st.write(
     "Enter the chemical formula of a material and select the required prediction. "
     "For a known ferromagnetic (FM) material, select Curie temperature. "
     "For a known antiferromagnetic (AFM) material, select Néel temperature. "
-    "If the magnetic ordering is unknown, first select magnetic ordering (FM–AFM), "
-    "then choose the corresponding temperature prediction."
+    "If the magnetic ordering is unknown, select magnetic ordering (FM–AFM). "
+    "The classifier first predicts FM or AFM, and the corresponding regression "
+    "model then automatically predicts the transition temperature."
 )
 st.caption("Composition-based predictions using pretrained global Extra Trees models. No model retraining is required.")
 
@@ -152,36 +171,29 @@ with st.form("prediction", enter_to_submit=False):
     )
     st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
     st.markdown("**Select the required prediction:**")
-    curie = st.form_submit_button("1. Predict Curie temperature (T꜀)", use_container_width=True)
+    curie = st.form_submit_button("1. Predict Curie temperature (Tc)", use_container_width=True)
     st.caption("For ferromagnetic (FM) materials.")
-    neel = st.form_submit_button("2. Predict Néel temperature (Tₙ)", use_container_width=True)
+    neel = st.form_submit_button("2. Predict Néel temperature (TN)", use_container_width=True)
     st.caption("For antiferromagnetic (AFM) materials.")
-    classifier = st.form_submit_button("3. Predict magnetic ordering (FM–AFM)", use_container_width=True)
-    st.caption("For materials with unknown FM–AFM ordering. This option predicts ordering only.")
+    classifier = st.form_submit_button("3. Predict magnetic ordering (FM–AFM) and transition temperature", use_container_width=True)
+    st.caption("For materials with unknown magnetic ordering. Predicts FM or AFM first, then automatically predicts the corresponding Curie or Néel temperature.")
 
 key = "curie" if curie else "neel" if neel else "classifier" if classifier else None
 
 if key is not None:
     try:
-        with st.spinner("Checking the formula, loading the required model and calculating the prediction..."):
-            result = get_predictor().predict(formula, key)
+        with st.spinner("Checking the formula and calculating the prediction. Models are loaded sequentially as needed..."):
+            label, ordering, temperature = get_predictor().predict(formula, key)
         st.subheader("Prediction results")
         st.write(f"**Chemical formula:** {formula}")
-        if key == "classifier":
-            label = result["label"]
-            name = {"FM": "Ferromagnetic (FM)", "AFM": "Antiferromagnetic (AFM)"}[label]
-            st.write(f"**Predicted magnetic ordering:** {name}")
-            st.write(f"**Classifier probability for {label}:** {result['confidence']:.1%}")
-            for notice in dict.fromkeys(result.get("warnings", [])):
-                st.warning(notice)
-            next_task = "Curie temperature (button 1)" if label == "FM" else "Néel temperature (button 2)"
-            st.info(f"If the predicted ordering is appropriate, select {next_task} for this formula. No temperature model has been loaded.")
-        else:
-            name = "Ferromagnetic (FM)" if key == "curie" else "Antiferromagnetic (AFM)"
-            st.write(f"**Assumed magnetic ordering:** {name} (user selected)")
-            st.metric(result["kind"], f"{result['value_K']:.1f} K")
-            for notice in dict.fromkeys(result.get("warnings", [])):
-                st.warning(notice)
+        name = {"FM": "Ferromagnetic (FM)", "AFM": "Antiferromagnetic (AFM)"}[label]
+        st.write(f"**Magnetic ordering:** {name}" + (" (predicted)" if ordering else " (user supplied)"))
+        if ordering:
+            st.write(f"**Classifier probability for {label}:** {ordering['confidence']:.1%}")
+        st.metric(temperature["kind"], f"{temperature['value_K']:.1f} K")
+        notices = (ordering.get("warnings", []) if ordering else []) + temperature.get("warnings", [])
+        for notice in dict.fromkeys(notices):
+            st.warning(notice)
     except InvalidFormula as exc:
         st.error(f"Invalid chemical formula: {exc}")
     except Exception as exc:
@@ -192,8 +204,8 @@ with st.expander("About the machine-learning models"):
 | Magnetic property | Pretrained global model | Selected descriptors |
 |---|---|---:|
 | FM–AFM magnetic ordering | Extra Trees classifier | 78 |
-| Curie temperature (T꜀) | Extra Trees regressor | 88 |
-| Néel temperature (Tₙ) | Extra Trees regressor | 106 |
+| Curie temperature (Tc) | Extra Trees regressor | 88 |
+| Néel temperature (TN) | Extra Trees regressor | 106 |
 
 The models use composition-based descriptors selected through model-based statistical feature selection (MBSFS). The corresponding fitted preprocessing is applied automatically before prediction. This interface uses the three global models, not the cluster-specific models.
 """)
