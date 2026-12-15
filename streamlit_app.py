@@ -1,14 +1,15 @@
 from pathlib import Path
-import gc
 import hashlib
 import json
 import logging
 import time
+import subprocess
+import sys
+from contextlib import redirect_stdout
 import os
 from threading import RLock
 from urllib.request import Request, urlopen
 
-import streamlit as st
 from app import config
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -45,7 +46,7 @@ def model_file(key):
     return path
 
 
-# The cached predictor contains only a lock, never a trained model.
+# The Streamlit process does not import the ML libraries or load model objects.
 logger = logging.getLogger("magnetic_predictor")
 logger.setLevel(logging.INFO)
 if not logger.handlers:
@@ -56,7 +57,6 @@ if not logger.handlers:
 
 
 def log_memory(stage):
-    # Linux RSS is the memory currently resident in this Python process.
     rss = "unavailable"
     try:
         for line in Path("/proc/self/status").read_text().splitlines():
@@ -65,75 +65,128 @@ def log_memory(stage):
                 break
     except (OSError, ValueError, IndexError):
         pass
-    logger.info("%s | process RSS: %s", stage, rss)
+    logger.info("%s | PID %s | process RSS: %s", stage, os.getpid(), rss)
 
 
 class InvalidFormula(ValueError):
     pass
 
 
+def predict_one_model(formula, key):
+    # Runs only in a short-lived child process, once per model.
+    if key not in ("curie", "neel", "classifier"):
+        raise ValueError("Unknown prediction task.")
+    from app.formula import validate_formula, FormulaError
+    try:
+        parsed = validate_formula(formula)
+        parsed = validate_formula(parsed.cleaned)
+    except FormulaError as exc:
+        raise InvalidFormula(exc.reason) from None
+
+    from app.models import LoadedModel, ModelRegistry
+    path = model_file(key)
+    registry = ModelRegistry()
+    log_memory(f"Worker before loading {key}")
+    model = LoadedModel(key, path).load()
+    if not model.ready:
+        raise RuntimeError(model.problem or "Model loading failed.")
+    if model.version_warning:
+        raise RuntimeError(model.version_warning)
+    registry.models[key] = model
+    log_memory(f"Worker after loading {key}")
+    if key == "classifier":
+        result = registry.classify(parsed)
+    else:
+        result = registry.temperature(parsed, "FM" if key == "curie" else "AFM")
+    log_memory(f"Worker after {key} prediction; exiting next")
+    return result
+
+
+def worker_main():
+    # stdout carries only the small JSON result. Diagnostics go to stderr.
+    try:
+        request = json.load(sys.stdin)
+        with redirect_stdout(sys.stderr):
+            log_memory("Worker started")
+            result = predict_one_model(request["formula"], request["key"])
+        payload = {"ok": True, "result": result}
+    except InvalidFormula as exc:
+        payload = {"ok": False, "type": "invalid_formula", "error": str(exc)}
+    except Exception as exc:
+        logger.exception("Prediction worker failed")
+        payload = {"ok": False, "type": "prediction_error", "error": str(exc)}
+    print(json.dumps(payload, allow_nan=False), flush=True)
+
+
+# When launched as a worker, exit here without importing or running Streamlit.
+if __name__ == "__main__" and sys.argv[1:] == ["--prediction-worker"]:
+    worker_main()
+    sys.exit(0)
+
+
+import streamlit as st
+
+
 class Predictor:
     def __init__(self):
         self.lock = RLock()
 
-    def _predict_model(self, parsed, key):
-        # Called under the shared lock. Never retain a model between tasks.
-        from app.models import LoadedModel, ModelRegistry
+    def _predict_model(self, formula, key):
         started = time.monotonic()
-        registry = None
-        model = None
+        env = os.environ.copy()
+        # Limit native thread pools and allocator arenas to reduce overhead.
+        for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                    "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+            env[var] = "1"
+        env["MALLOC_ARENA_MAX"] = "2"
+        log_memory(f"Parent launching {key} worker")
         try:
-            registry = ModelRegistry()
-            path = model_file(key)
-            log_memory(f"Before loading {key}")
-            model = LoadedModel(key, path).load()
-            if not model.ready:
-                raise RuntimeError(model.problem or "Model loading failed.")
-            if model.version_warning:
-                raise RuntimeError(model.version_warning)
-            registry.models[key] = model
-            log_memory(f"After loading {key}")
-            if key == "classifier":
-                result = registry.classify(parsed)
-            else:
-                result = registry.temperature(parsed, "FM" if key == "curie" else "AFM")
-            log_memory(f"After {key} prediction")
-            return result
+            completed = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--prediction-worker"],
+                input=json.dumps({"formula": formula, "key": key}),
+                stdout=subprocess.PIPE,
+                # Inherit stderr so worker diagnostics appear in cloud logs.
+                text=True, encoding="utf-8", env=env, cwd=BASE_DIR,
+                timeout=300, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            logger.error("%s worker timed out and was terminated", key)
+            raise RuntimeError("Prediction timed out. Please try again.") from exc
         finally:
-            if registry is not None:
-                registry.models.clear()
-            if model is not None:
-                model.bundle = None
-            model = None
-            registry = None
-            gc.collect()
-            log_memory(f"Released {key} model references ({time.monotonic() - started:.1f} s)")
+            log_memory(f"Parent after {key} worker ended ({time.monotonic() - started:.1f} s)")
+        if completed.returncode != 0:
+            logger.error("%s worker exit code: %s", key, completed.returncode)
+            if completed.returncode in (-9, 137):
+                raise RuntimeError("The prediction process was terminated, possibly because the server exceeded its memory limit. Please try again later or use the local prediction code.")
+            raise RuntimeError(f"Prediction process exited unexpectedly (code {completed.returncode}).")
+        try:
+            payload = json.loads(completed.stdout)
+        except (ValueError, TypeError) as exc:
+            logger.exception("Invalid response from %s worker", key)
+            raise RuntimeError("The prediction process did not return a valid result.") from exc
+        if not payload["ok"]:
+            if payload.get("type") == "invalid_formula":
+                raise InvalidFormula(payload["error"])
+            raise RuntimeError(payload["error"])
+        return payload["result"]
 
     def predict(self, formula, key):
         if key not in ("curie", "neel", "classifier"):
             raise ValueError("Unknown prediction task.")
-        # Hold the lock for the entire request, including both automatic stages.
+        # The cached lock serializes predictions across sessions in this app process.
         with self.lock:
             log_memory(f"Starting {key} request")
             try:
-                from app.formula import validate_formula, FormulaError
-                try:
-                    parsed = validate_formula(formula)
-                    parsed = validate_formula(parsed.cleaned)
-                except FormulaError as exc:
-                    raise InvalidFormula(exc.reason) from None
-
                 ordering = None
                 if key == "classifier":
-                    ordering = self._predict_model(parsed, "classifier")
-                    # The classifier has already been released by the finally block.
+                    ordering = self._predict_model(formula, "classifier")
+                    # subprocess.run waits for the classifier to exit before proceeding.
                     label = ordering["label"]
                     temperature_key = {"FM": "curie", "AFM": "neel"}[label]
                 else:
                     temperature_key = key
                     label = "FM" if key == "curie" else "AFM"
-
-                temperature = self._predict_model(parsed, temperature_key)
+                temperature = self._predict_model(formula, temperature_key)
                 return label, ordering, temperature
             except InvalidFormula:
                 logger.info("Invalid chemical formula; no prediction made.")
@@ -142,7 +195,6 @@ class Predictor:
                 logger.exception("%s request failed", key)
                 raise
             finally:
-                gc.collect()
                 log_memory(f"Finished {key} request")
 
 
@@ -162,21 +214,21 @@ st.write(
     "The classifier first predicts FM or AFM, and the corresponding regression "
     "model then automatically predicts the transition temperature."
 )
-st.caption("Composition-based predictions using pretrained global Extra Trees models.")
+st.caption("Composition-based predictions using pretrained global Extra Trees models. No model retraining is required.")
 
 with st.form("prediction", enter_to_submit=False):
     formula = st.text_input(
-        "Chemical formula", value="La0.7Sr0.3MnO3", max_chars=500,
+        "Chemical formula", value="Fe0.8Cu0.2Cr2S4", max_chars=500,
         help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
     )
     st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
     st.markdown("**Select the required prediction:**")
-    st.caption("For ferromagnetic (FM) materials.")
     curie = st.form_submit_button("1. Predict Curie temperature (Tc)", use_container_width=True)
-    st.caption("For antiferromagnetic (AFM) materials.")
+    st.caption("For ferromagnetic (FM) materials.")
     neel = st.form_submit_button("2. Predict Néel temperature (TN)", use_container_width=True)
-    st.caption("For materials with unknown magnetic ordering. Predicts FM or AFM first, then automatically predicts the corresponding Curie or Néel temperature.")
+    st.caption("For antiferromagnetic (AFM) materials.")
     classifier = st.form_submit_button("3. Predict magnetic ordering (FM–AFM) and transition temperature", use_container_width=True)
+    st.caption("For materials with unknown magnetic ordering. Predicts FM or AFM first, then automatically predicts the corresponding Curie or Néel temperature.")
 
 key = "curie" if curie else "neel" if neel else "classifier" if classifier else None
 
@@ -197,7 +249,7 @@ if key is not None:
     except InvalidFormula as exc:
         st.error(f"Invalid chemical formula: {exc}")
     except Exception as exc:
-        st.error(f"Prediction unavailable: {exc}. Enter proper compound to get the prediction.")
+        st.error(f"Prediction unavailable: {exc}")
 
 with st.expander("About the machine-learning models"):
     st.markdown("""
