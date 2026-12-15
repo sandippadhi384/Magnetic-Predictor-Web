@@ -203,7 +203,12 @@ def get_predictor():
     return Predictor()
 
 
-st.set_page_config(page_title="Magnetic Property Predictor", page_icon="🧲")
+st.set_page_config(page_title="Magnetic Property Predictor | Curie, Néel Temperature and Magnetic Ordering",page_icon="🧲")
+st.text(
+    "Machine learning-based prediction of Curie temperature, "
+    "Néel temperature and FM–AFM magnetic ordering "
+    "from chemical compositions."
+)
 log_memory("Rendering application")
 st.markdown(r'''<style>
 /* Lightweight visual styling only; no JavaScript, assets or external fonts. */
