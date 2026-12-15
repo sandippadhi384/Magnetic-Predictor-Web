@@ -368,11 +368,11 @@ with st.form("prediction", enter_to_submit=False):
 
 key = "curie" if curie else "neel" if neel else "classifier" if classifier else None
 
-if key is not None:
+@st.dialog("Prediction results", width="large")
+def show_prediction(formula, key):
     try:
         with st.spinner("Checking the formula and calculating the prediction. Please wait..."):
             label, ordering, temperature = get_predictor().predict(formula, key)
-        st.subheader("Prediction results")
         st.write(f"**Chemical formula:** {formula}")
         name = {"FM": "Ferromagnetic (FM)", "AFM": "Antiferromagnetic (AFM)"}[label]
         st.write(f"**Magnetic ordering:** {name}" + (" (predicted)" if ordering else " (user supplied)"))
@@ -386,6 +386,11 @@ if key is not None:
         st.error(f"Invalid chemical formula: {exc}")
     except Exception as exc:
         st.error(f"Prediction unavailable: {exc}")
+    st.caption("Close this window using the × in the upper-right corner to make another prediction.")
+
+
+if key is not None:
+    show_prediction(formula, key)
 
 with st.expander("About the machine-learning models"):
     st.markdown("""
