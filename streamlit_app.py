@@ -214,11 +214,11 @@ st.write(
     "The classifier first predicts FM or AFM, and the corresponding regression "
     "model then automatically predicts the transition temperature."
 )
-st.caption("Composition-based predictions using pretrained global Extra Trees models. No model retraining is required.")
+st.caption("Composition-based predictions using pretrained global Extra Trees models....")
 
 with st.form("prediction", enter_to_submit=False):
     formula = st.text_input(
-        "Chemical formula", value="Fe0.8Cu0.2Cr2S4", max_chars=500,
+        "Chemical formula", value="La0.7Sr0.3MnO3", max_chars=500,
         help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
     )
     st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
@@ -234,7 +234,7 @@ key = "curie" if curie else "neel" if neel else "classifier" if classifier else 
 
 if key is not None:
     try:
-        with st.spinner("Checking the formula and calculating the prediction. Models are loaded sequentially as needed..."):
+        with st.spinner("Checking the formula and calculating the prediction. Please wait..."):
             label, ordering, temperature = get_predictor().predict(formula, key)
         st.subheader("Prediction results")
         st.write(f"**Chemical formula:** {formula}")
