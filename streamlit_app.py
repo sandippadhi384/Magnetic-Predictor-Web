@@ -345,12 +345,12 @@ with st.form("prediction", enter_to_submit=False):
     )
     st.caption("Examples: La0.7Sr0.3MnO3, NiO, Nd2Fe14B, LaFeO3, (La0.2Nd0.8)0.7Sr0.3MnO3")
     st.markdown("**Select the required prediction:**")
-    curie = st.form_submit_button("1. Predict Curie temperature (Tc)", use_container_width=True)
     st.caption("For ferromagnetic (FM) materials.")
-    neel = st.form_submit_button("2. Predict Néel temperature (TN)", use_container_width=True)
+    curie = st.form_submit_button("1. Predict Curie temperature (Tc)", use_container_width=True)
     st.caption("For antiferromagnetic (AFM) materials.")
-    classifier = st.form_submit_button("3. Predict magnetic ordering (FM–AFM) and transition temperature", use_container_width=True)
+    neel = st.form_submit_button("2. Predict Néel temperature (TN)", use_container_width=True)
     st.caption("For materials with unknown magnetic ordering. Predicts FM or AFM first, then automatically predicts the corresponding Curie or Néel temperature.")
+    classifier = st.form_submit_button("3. Predict magnetic ordering (FM–AFM) and transition temperature", use_container_width=True)
 
 key = "curie" if curie else "neel" if neel else "classifier" if classifier else None
 
