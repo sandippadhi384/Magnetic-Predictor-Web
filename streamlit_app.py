@@ -205,18 +205,140 @@ def get_predictor():
 
 st.set_page_config(page_title="Magnetic Property Predictor", page_icon="🧲")
 log_memory("Rendering application")
-st.title("Magnetic Property Prediction from Chemical Composition")
-st.write(
-    "Enter the chemical formula of a material and select the required prediction. "
-    "For a known ferromagnetic (FM) material, select Curie temperature. "
-    "For a known antiferromagnetic (AFM) material, select Néel temperature. "
-    "If the magnetic ordering is unknown, select magnetic ordering (FM–AFM). "
-    "The classifier first predicts FM or AFM, and the corresponding regression "
-    "model then automatically predicts the transition temperature."
-)
-st.caption("Composition-based predictions using pretrained global Extra Trees models....")
+st.markdown(r'''<style>
+/* Lightweight visual styling only; no JavaScript, assets or external fonts. */
+.block-container {
+    max-width: 960px;
+    padding-top: 3.6rem;
+    padding-bottom: 2.5rem;
+}
+.mp-hero {
+    box-sizing: border-box;
+    padding: 1.7rem 2rem 1.85rem;
+    border-radius: 20px;
+    background: linear-gradient(125deg, #10233f 0%, #173d65 58%, #116b75 100%);
+    color: #f5faff;
+    box-shadow: 0 12px 30px rgba(16, 35, 63, .14);
+    margin-bottom: .35rem;
+}
+.mp-hero .mp-eyebrow {
+    display: inline-block;
+    font-size: .72rem;
+    letter-spacing: .12em;
+    font-weight: 700;
+    color: #c4f5f1;
+    border: 1px solid rgba(196,245,241,.4);
+    background: rgba(196,245,241,.09);
+    border-radius: 99px;
+    padding: .32rem .72rem;
+    margin-bottom: .75rem;
+}
+.mp-hero h1 {
+    color: #ffffff !important;
+    font-size: clamp(1.7rem, 4vw, 2.45rem);
+    font-weight: 750;
+    line-height: 1.16;
+    letter-spacing: -.035em;
+    padding: 0;
+    margin: 0 0 .65rem;
+}
+.mp-hero p {
+    color: #dcecf7 !important;
+    font-size: .95rem;
+    line-height: 1.5;
+    margin: 0;
+}
+.mp-form-heading {
+    font-weight: 700;
+    font-size: 1.18rem;
+    letter-spacing: -.02em;
+    margin-bottom: .1rem;
+}
+[data-testid="stForm"] {
+    border: 1px solid rgba(100, 130, 155, .3);
+    border-radius: 18px;
+    padding: 1.3rem 1.45rem !important;
+    box-shadow: 0 7px 23px rgba(25, 50, 80, .06);
+}
+[data-testid="stTextInput"] input {
+    border-radius: 10px;
+    font-size: 1.04rem;
+}
+[data-testid="stFormSubmitButton"] button {
+    position: relative;
+    background: linear-gradient(110deg, #183c67, #205a82);
+    color: #ffffff !important;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    min-height: 48px;
+    padding: .68rem 2.6rem .68rem 1.05rem;
+    box-shadow: 0 3px 8px rgba(22, 51, 83, .12);
+    transition: background-color .18s ease, transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+    white-space: normal;
+    text-align: left;
+    justify-content: flex-start;
+}
+[data-testid="stFormSubmitButton"] button p {
+    color: inherit !important;
+    font-weight: 650;
+    font-size: .98rem;
+    margin: 0;
+}
+[data-testid="stFormSubmitButton"] button::after {
+    content: "\2192";
+    position: absolute;
+    right: 1.05rem;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 1.15rem;
+    transition: transform .18s ease;
+}
+[data-testid="stFormSubmitButton"] button:not(:disabled):hover {
+    background: linear-gradient(110deg, #125772, #087d83);
+    border-color: #22b0ae;
+    color: #ffffff !important;
+    transform: translateY(-2px);
+    box-shadow: 0 7px 16px rgba(13, 114, 122, .24);
+}
+[data-testid="stFormSubmitButton"] button:not(:disabled):hover::after {
+    transform: translate(3px, -50%);
+}
+[data-testid="stFormSubmitButton"] button:focus-visible {
+    outline: 3px solid #24b8c1;
+    outline-offset: 3px;
+}
+[data-testid="stFormSubmitButton"] button:not(:disabled):active {
+    transform: translateY(0);
+}
+[data-testid="stFormSubmitButton"] button:disabled { opacity: .58; }
+[data-testid="stMetric"] {
+    border: 1px solid rgba(100, 130, 155, .3);
+    border-radius: 14px;
+    padding: 1rem 1.2rem;
+    box-shadow: 0 4px 15px rgba(25, 50, 80, .06);
+}
+[data-testid="stExpander"] details { border-radius: 12px; }
+@media (max-width: 600px) {
+    .block-container { padding-top: 2.8rem; padding-left: 1rem; padding-right: 1rem; }
+    .mp-hero { padding: 1.25rem; border-radius: 15px; }
+    [data-testid="stForm"] { padding: 1rem !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    [data-testid="stFormSubmitButton"] button,
+    [data-testid="stFormSubmitButton"] button::after { transition: none !important; }
+    [data-testid="stFormSubmitButton"] button:not(:disabled):hover { transform: none; }
+}
+</style>''', unsafe_allow_html=True)
+
+st.markdown('''<div class="mp-hero">
+    <span class="mp-eyebrow">COMPOSITION-BASED MACHINE LEARNING</span>
+    <h1>Magnetic Property Prediction<br>from Chemical Composition</h1>
+    <p>Pretrained global Extra Trees models for magnetic ordering and transition temperatures.</p>
+</div>''', unsafe_allow_html=True)
+st.write('Enter the chemical formula of a material and select the required prediction. For known magnetic ordering, select Curie or Néel temperature. If the ordering is unknown, the third option predicts FM or AFM first and then automatically predicts the corresponding transition temperature.')
 
 with st.form("prediction", enter_to_submit=False):
+    st.markdown('<div class="mp-form-heading">Material input &amp; prediction</div>', unsafe_allow_html=True)
     formula = st.text_input(
         "Chemical formula", value="La0.7Sr0.3MnO3", max_chars=500,
         help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
