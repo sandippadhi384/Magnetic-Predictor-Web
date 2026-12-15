@@ -197,7 +197,7 @@ if key is not None:
     except InvalidFormula as exc:
         st.error(f"Invalid chemical formula: {exc}")
     except Exception as exc:
-        st.error(f"Prediction unavailable: {exc}")
+        st.error(f"Prediction unavailable: {exc}. Enter proper compound to get the prediction.")
 
 with st.expander("About the machine-learning models"):
     st.markdown("""
