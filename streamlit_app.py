@@ -416,7 +416,7 @@ with st.form("prediction", enter_to_submit=False):
     )
     formula = st.text_input(
         "Chemical formula",
-        value="La0.7Sr0.3MnO3",
+        value="La0.7Ca0.3MnO3",
         max_chars=500,
         help="Use the correct capitalisation of element symbols. Decimal stoichiometries and brackets are supported."
     )
